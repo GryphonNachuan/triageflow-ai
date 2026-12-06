@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { triageApi } from '@/api'
@@ -22,11 +22,15 @@ const feedbackLoading = ref(false)
 const promoting = ref(false)
 
 const tones = ['FORMAL', 'APOLOGETIC', 'CONCISE'] as const
+const languages = ['EN', 'ZH'] as const
+
+const currentLang = computed<'EN' | 'ZH'>(() => props.ticket.replyLanguage || 'EN')
 
 async function copyEmail() {
   const r = props.ticket.customerReply
   if (!r) return
-  const full = `Subject: ${r.subjectEn}\n\n${r.emailBodyEn}`
+  const prefix = currentLang.value === 'ZH' ? '主题：' : 'Subject: '
+  const full = `${prefix}${r.subjectEn}\n\n${r.emailBodyEn}`
   try {
     await navigator.clipboard.writeText(full)
     ElMessage.success(t('rdBrief.copied'))
@@ -35,12 +39,12 @@ async function copyEmail() {
   }
 }
 
-async function handleRegenerate(tone: string) {
+async function handleRegenerate(tone: string, lang: 'EN' | 'ZH') {
   regenerating.value = true
   try {
-    const { data } = await triageApi.regenerateEmail(props.ticket.id, tone)
+    const { data } = await triageApi.regenerateEmail(props.ticket.id, tone, lang)
     emit('updated', data.data)
-    ElMessage.success(`Email regenerated (${tone})`)
+    ElMessage.success(`Updated (${lang} / ${tone})`)
   } catch (err: any) {
     ElMessage.error(err?.response?.data?.message || 'Failed to regenerate email')
   } finally {
@@ -84,6 +88,9 @@ async function handlePromoteKb() {
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
       <div class="flex items-center gap-2">
         <h3 class="text-base font-semibold text-slate-900">{{ t('emailCard.title') }}</h3>
+        <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+          {{ currentLang === 'ZH' ? '中文' : 'EN' }}
+        </span>
         <span class="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
           {{ ticket.emailTone }}
         </span>
@@ -93,19 +100,35 @@ async function handlePromoteKb() {
       </el-button>
     </div>
 
-    <!-- Tone Switcher -->
-    <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-      <span class="text-slate-500">{{ t('emailCard.regenerateTone') }}</span>
-      <el-button
-        v-for="tone in tones"
-        :key="tone"
-        size="small"
-        :type="ticket.emailTone === tone ? 'primary' : 'default'"
-        :loading="regenerating"
-        @click="handleRegenerate(tone)"
-      >
-        {{ t(`workspace.tones.${tone}`) }}
-      </el-button>
+    <!-- Tone & Language Switcher -->
+    <div class="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-slate-500">{{ t('emailCard.regenerateTone') }}</span>
+        <el-button
+          v-for="tone in tones"
+          :key="tone"
+          size="small"
+          :type="ticket.emailTone === tone ? 'primary' : 'default'"
+          :loading="regenerating"
+          @click="handleRegenerate(tone, currentLang)"
+        >
+          {{ t(`workspace.tones.${tone}`) }}
+        </el-button>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <span class="text-slate-500">{{ t('emailCard.regenerateLang') }}</span>
+        <el-button
+          v-for="lang in languages"
+          :key="lang"
+          size="small"
+          :type="currentLang === lang ? 'primary' : 'default'"
+          :loading="regenerating"
+          @click="handleRegenerate(ticket.emailTone, lang)"
+        >
+          {{ t(`workspace.languages.${lang}`) }}
+        </el-button>
+      </div>
     </div>
 
     <!-- Email Subject & Body -->

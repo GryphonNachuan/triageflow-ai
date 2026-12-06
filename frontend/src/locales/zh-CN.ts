@@ -11,13 +11,18 @@ export default {
     title: '智能工单分诊与日志诊断工作台',
     subtitle: '输入客户英文反馈与原始日志，自动完成 PII 脱敏、日志降噪、RAG 溯源与中英双视角输出。',
     presets: '一键填入演示场景',
-    customerIssue: '客户问题描述（英文）',
-    customerIssuePlaceholder: '输入客户工单描述或英文邮件内容…',
+    customerIssue: '客户问题描述（支持中/英文）',
+    customerIssuePlaceholder: '输入客户工单描述或客户邮件内容（支持中文或英文）…',
     rawLogs: '原始日志（粘贴文本或上传 .log 文件，最大 5MB）',
     rawLogsPlaceholder: '粘贴原始应用 / Nginx / 浏览器日志（系统将自动脱敏 IP、邮箱、JWT 与密钥）…',
     uploadLog: '拖拽或点击上传 .log / .txt 日志文件',
     clearFile: '移除文件',
-    tone: '英文客户回复语气',
+    tone: '回复语气',
+    replyLanguage: '回复语言',
+    languages: {
+      EN: 'English',
+      ZH: '中文'
+    },
     tones: {
       FORMAL: '正式专业',
       APOLOGETIC: '诚恳致歉',
@@ -48,9 +53,10 @@ export default {
     traceIds: '提取的 Trace / Request-ID'
   },
   emailCard: {
-    title: '海外客户英文回复草稿 (Customer Reply)',
-    copyEmail: '复制英文邮件',
+    title: '客户回复草稿（支持中/英双语）',
+    copyEmail: '复制回复邮件',
     regenerateTone: '一键切换语气：',
+    regenerateLang: '回复语言：',
     regenerating: '重生成中…',
     subject: '邮件主题',
     infoNeeded: '需客户补充的信息',

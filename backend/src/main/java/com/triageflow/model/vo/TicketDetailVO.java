@@ -16,6 +16,7 @@ public record TicketDetailVO(
         DiagnosisAiOutput.RdBrief rdBrief,
         DiagnosisAiOutput.CustomerReply customerReply,
         String emailTone,
+        String replyLanguage,
         String feedbackStatus,
         boolean promotedToKb,
         boolean rateLimited,

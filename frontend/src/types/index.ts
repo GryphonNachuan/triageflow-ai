@@ -14,8 +14,10 @@ export interface PageResult<T> {
 export interface TriagePreset {
   presetKey: string
   title: string
+  titleZh: string
   category: string
   customerIssue: string
+  customerIssueZh: string
   sampleLog: string
   defaultTone: 'FORMAL' | 'APOLOGETIC' | 'CONCISE'
 }
@@ -61,6 +63,7 @@ export interface TicketDetail {
   rdBrief: RdBrief | null
   customerReply: CustomerReply | null
   emailTone: string
+  replyLanguage?: 'EN' | 'ZH'
   feedbackStatus: 'NONE' | 'ACCURATE' | 'INACCURATE'
   promotedToKb: boolean
   rateLimited: boolean

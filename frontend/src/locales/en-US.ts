@@ -11,13 +11,18 @@ export default {
     title: 'Ticket Triage & Log Diagnostics',
     subtitle: 'Paste customer issues and raw logs — automatic PII redaction, RAG lookup, and dual-perspective output.',
     presets: 'Quick Demo Presets',
-    customerIssue: 'Customer Issue (English)',
-    customerIssuePlaceholder: 'Describe the customer issue or paste the ticket message...',
+    customerIssue: 'Customer Issue (EN / ZH)',
+    customerIssuePlaceholder: 'Describe the customer issue or paste the ticket message (English or Chinese)...',
     rawLogs: 'Raw Logs (Text or .log file, max 5MB)',
     rawLogsPlaceholder: 'Paste raw application / Nginx / browser logs here (PII will be automatically masked)...',
     uploadLog: 'Drop or click to attach .log / .txt file',
     clearFile: 'Remove file',
-    tone: 'Customer Reply Tone',
+    tone: 'Reply Tone',
+    replyLanguage: 'Reply Language',
+    languages: {
+      EN: 'English',
+      ZH: '中文'
+    },
     tones: {
       FORMAL: 'Formal',
       APOLOGETIC: 'Apologetic',
@@ -48,9 +53,10 @@ export default {
     traceIds: 'Extracted Trace / Request IDs'
   },
   emailCard: {
-    title: 'Customer Reply Draft (English)',
+    title: 'Customer Reply Draft (EN / 中文)',
     copyEmail: 'Copy Email',
     regenerateTone: 'Switch Tone:',
+    regenerateLang: 'Reply Language:',
     regenerating: 'Regenerating...',
     subject: 'Subject',
     infoNeeded: 'Information Needed from Customer',

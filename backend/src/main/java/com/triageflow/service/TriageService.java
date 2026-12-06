@@ -67,11 +67,13 @@ public class TriageService {
             String customerIssue,
             String combinedRawLog,
             String tone,
+            String replyLanguage,
             String clientIp,
             String createdBy
     ) {
         SseEmitter emitter = new SseEmitter(180_000L);
         String resolvedTone = normalizeTone(tone);
+        String resolvedLang = diagnosisAiService.normalizeLanguage(replyLanguage);
         String resolvedUser = (createdBy == null || createdBy.isBlank()) ? "guest" : createdBy;
 
         sseExecutor.submit(() -> {
@@ -99,17 +101,17 @@ public class TriageService {
 
                 // Step 4: Dual-Perspective LLM Generation (with Caffeine RateLimitGuard)
                 sendStep(emitter, 4, "LLM_GENERATION", "RUNNING",
-                        "Generating Chinese R&D brief & English customer reply...");
+                        "Generating R&D brief & " + ("ZH".equals(resolvedLang) ? "Chinese" : "English") + " customer reply...");
                 RateLimitDecision decision = rateLimitGuard.tryAcquire(clientIp);
                 DiagnosisAiOutput aiOutput;
                 boolean rateLimited = false;
                 if (decision.allowed()) {
-                    aiOutput = diagnosisAiService.diagnose(customerIssue, logResult, matchedKb, resolvedTone);
+                    aiOutput = diagnosisAiService.diagnose(customerIssue, logResult, matchedKb, resolvedTone, resolvedLang);
                     sendStep(emitter, 4, "LLM_GENERATION", "DONE", "Diagnosis & dual-perspective output completed");
                 } else {
                     rateLimited = true;
                     aiOutput = diagnosisAiService.buildRateLimitedFallback(
-                            customerIssue, logResult, matchedKb, decision.reason());
+                            customerIssue, logResult, matchedKb, decision.reason(), resolvedLang);
                     sendStep(emitter, 4, "LLM_GENERATION", "DONE", decision.reason());
                 }
 
@@ -119,7 +121,7 @@ public class TriageService {
                         kbRefs, aiOutput, resolvedTone, resolvedUser
                 );
 
-                TicketDetailVO detailVO = buildDetailVO(saved, logResult.traceIds(), kbRefs, aiOutput, rateLimited);
+                TicketDetailVO detailVO = buildDetailVO(saved, logResult.traceIds(), kbRefs, aiOutput, resolvedLang, rateLimited);
                 emitter.send(SseEmitter.event().name("result").data(detailVO));
                 emitter.send(SseEmitter.event().name("done").data(Map.of(
                         "ticketId", saved.getId(),
@@ -159,17 +161,21 @@ public class TriageService {
         return toDetailVO(ticket);
     }
 
-    public TicketDetailVO regenerateEmail(Long ticketId, String tone) {
+    public TicketDetailVO regenerateEmail(Long ticketId, String tone, String replyLanguage) {
         TriageTicket ticket = triageTicketMapper.selectById(ticketId);
         if (ticket == null) {
             throw new IllegalArgumentException("Triage ticket not found: id=" + ticketId);
         }
         String normalizedTone = normalizeTone(tone);
+        String resolvedLang = (replyLanguage != null && !replyLanguage.isBlank())
+                ? diagnosisAiService.normalizeLanguage(replyLanguage)
+                : detectReplyLanguage(ticket.getCustomerEmailEn());
         DiagnosisAiOutput.CustomerReply updatedReply = diagnosisAiService.regenerateCustomerReply(
                 ticket.getCustomerIssue(),
                 ticket.getRdBriefJson(),
                 ticket.getCustomerEmailEn(),
-                normalizedTone
+                normalizedTone,
+                resolvedLang
         );
         ticket.setEmailTone(normalizedTone);
         ticket.setCustomerEmailEn(formatCustomerEmailForStorage(updatedReply));
@@ -179,7 +185,7 @@ public class TriageService {
         return new TicketDetailVO(
                 vo.id(), vo.ticketNo(), vo.customerIssue(), vo.rawLogSummary(),
                 vo.piiMaskedCount(), vo.extractedTraceIds(), vo.matchedKbDocs(),
-                vo.rdBrief(), updatedReply, vo.emailTone(), vo.feedbackStatus(),
+                vo.rdBrief(), updatedReply, vo.emailTone(), resolvedLang, vo.feedbackStatus(),
                 vo.promotedToKb(), false, vo.createdBy(), vo.createdAt()
         );
     }
@@ -252,6 +258,7 @@ public class TriageService {
         List<TicketDetailVO.KbRef> kbRefs = readJson(ticket.getMatchedKbDocs(), new TypeReference<>() {}, List.of());
         DiagnosisAiOutput.RdBrief rdBrief = readJson(ticket.getRdBriefJson(), new TypeReference<>() {}, null);
         DiagnosisAiOutput.CustomerReply customerReply = parseStoredCustomerEmail(ticket.getCustomerEmailEn());
+        String detectedLang = detectReplyLanguage(ticket.getCustomerEmailEn());
         return new TicketDetailVO(
                 ticket.getId(),
                 ticket.getTicketNo(),
@@ -263,6 +270,7 @@ public class TriageService {
                 rdBrief,
                 customerReply,
                 ticket.getEmailTone(),
+                detectedLang,
                 ticket.getFeedbackStatus(),
                 Boolean.TRUE.equals(ticket.getPromotedToKb()),
                 false,
@@ -303,6 +311,7 @@ public class TriageService {
             List<String> traceIds,
             List<TicketDetailVO.KbRef> kbRefs,
             DiagnosisAiOutput aiOutput,
+            String replyLanguage,
             boolean rateLimited
     ) {
         return new TicketDetailVO(
@@ -316,12 +325,20 @@ public class TriageService {
                 aiOutput.rdBrief(),
                 aiOutput.customerReply(),
                 saved.getEmailTone(),
+                replyLanguage,
                 saved.getFeedbackStatus(),
                 Boolean.TRUE.equals(saved.getPromotedToKb()),
                 rateLimited,
                 saved.getCreatedBy(),
                 saved.getCreatedAt()
         );
+    }
+
+    private String detectReplyLanguage(String text) {
+        if (text != null && text.chars().anyMatch(ch -> ch >= 0x4E00 && ch <= 0x9FFF)) {
+            return "ZH";
+        }
+        return "EN";
     }
 
     private void sendStep(SseEmitter emitter, int step, String code, String status, String message) throws IOException {

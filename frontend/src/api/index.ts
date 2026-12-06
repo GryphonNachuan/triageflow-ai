@@ -38,8 +38,8 @@ export const triageApi = {
   listTickets: (page = 1, size = 10) =>
     http.get<ApiResponse<PageResult<TriageTicketSummary>>>('/triage/tickets', { params: { page, size } }),
   getTicket: (id: number) => http.get<ApiResponse<TicketDetail>>(`/triage/tickets/${id}`),
-  regenerateEmail: (id: number, tone: string) =>
-    http.post<ApiResponse<TicketDetail>>(`/triage/tickets/${id}/regenerate-email`, { tone }),
+  regenerateEmail: (id: number, tone: string, language?: 'EN' | 'ZH') =>
+    http.post<ApiResponse<TicketDetail>>(`/triage/tickets/${id}/regenerate-email`, { tone, language }),
   submitFeedback: (id: number, status: 'ACCURATE' | 'INACCURATE') =>
     http.post<ApiResponse<TicketDetail>>(`/triage/tickets/${id}/feedback`, { status }),
   promoteToKb: (id: number, payload: { category?: string; tags?: string; previewOnly?: boolean } = {}) =>

@@ -40,10 +40,12 @@ public class DiagnosisAiService {
             String customerIssue,
             LogDenoisingResult logResult,
             List<KbSearchResultVO> matchedKb,
-            String tone
+            String tone,
+            String replyLanguage
     ) {
         String normalizedTone = normalizeTone(tone);
-        String userPrompt = buildUserPrompt(customerIssue, logResult, matchedKb, normalizedTone);
+        String normalizedLang = normalizeLanguage(replyLanguage);
+        String userPrompt = buildUserPrompt(customerIssue, logResult, matchedKb, normalizedTone, normalizedLang);
 
         // Attempt 1: Structured JSON output via Spring AI .entity()
         try {
@@ -74,15 +76,17 @@ public class DiagnosisAiService {
         }
 
         // Final graceful degradation: plain text call wrapped into valid DTO
-        return fallbackPlainText(userPrompt, matchedKb);
+        return fallbackPlainText(userPrompt, matchedKb, normalizedLang);
     }
 
     public DiagnosisAiOutput buildRateLimitedFallback(
             String customerIssue,
             LogDenoisingResult logResult,
             List<KbSearchResultVO> matchedKb,
-            String rateLimitReason
+            String rateLimitReason,
+            String replyLanguage
     ) {
+        boolean isZh = "ZH".equals(normalizeLanguage(replyLanguage));
         List<String> kbTitles = matchedKb.stream().map(KbSearchResultVO::title).distinct().toList();
         String topKbHint = matchedKb.isEmpty()
                 ? "未命中内部知识库文档，请研发结合脱敏日志进一步排查。"
@@ -98,14 +102,20 @@ public class DiagnosisAiService {
                 kbTitles
         );
 
-        DiagnosisAiOutput.CustomerReply reply = new DiagnosisAiOutput.CustomerReply(
-                "Update on Your Support Request — Initial Triage in Progress",
-                "Hi there,\n\nThank you for reaching out and sharing the details of the issue. "
-                        + "Our support engineering team has received your report and initiated an investigation based on our diagnostics.\n\n"
-                        + "To help us resolve this as quickly as possible, could you please confirm the exact UTC timestamp and any Request-ID observed?\n\n"
-                        + "Best regards,\nTechnical Support Team",
-                List.of("Exact UTC timestamp when the issue occurred", "Request-ID or browser console error details")
-        );
+        DiagnosisAiOutput.CustomerReply reply = isZh
+                ? new DiagnosisAiOutput.CustomerReply(
+                        "关于您反馈问题的处理进展更新",
+                        "您好，\n\n感谢您反馈并提供了相关日志信息。我们的技术支持团队已收到您的工单，并正在结合系统诊断结果展开排查。\n\n为帮助我们更快定位问题，烦请补充问题发生时的具体时间点及请求 Request-ID（如有）。有进一步进展我们将第一时间向您同步。\n\n祝好，\n技术支持团队",
+                        List.of("问题发生的具体时间点", "相关 Request-ID 或浏览器控制台报错截图")
+                )
+                : new DiagnosisAiOutput.CustomerReply(
+                        "Update on Your Support Request — Initial Triage in Progress",
+                        "Hi there,\n\nThank you for reaching out and sharing the details of the issue. "
+                                + "Our support engineering team has received your report and initiated an investigation based on our diagnostics.\n\n"
+                                + "To help us resolve this as quickly as possible, could you please confirm the exact UTC timestamp and any Request-ID observed?\n\n"
+                                + "Best regards,\nTechnical Support Team",
+                        List.of("Exact UTC timestamp when the issue occurred", "Request-ID or browser console error details")
+                );
 
         return new DiagnosisAiOutput(rdBrief, reply);
     }
@@ -114,13 +124,20 @@ public class DiagnosisAiService {
             String customerIssue,
             String rdBriefJson,
             String currentEmail,
-            String newTone
+            String newTone,
+            String replyLanguage
     ) {
         String normalizedTone = normalizeTone(newTone);
+        String normalizedLang = normalizeLanguage(replyLanguage);
+        boolean isZh = "ZH".equals(normalizedLang);
+        String langInstruction = isZh
+                ? "Write the ENTIRE response (`subjectEn`, `emailBodyEn`, `infoNeededFromCustomerEn`) in polite, natural, professional Simplified Chinese."
+                : "Write the ENTIRE response (`subjectEn`, `emailBodyEn`, `infoNeededFromCustomerEn`) in natural, idiomatic, polite English (no Chinglish).";
+
         String prompt = """
-                Rewrite the customer support email below in the requested tone: %s.
+                Rewrite the customer support email below in the requested tone (%s) and language (%s).
                 Rules:
-                - Write natural, idiomatic, polite English (no Chinglish).
+                - %s
                 - Preserve all factual technical details and Request-IDs; do NOT invent new facts.
                 - Tone definitions:
                   * FORMAL: Professional, structured, reassuring enterprise support tone.
@@ -135,11 +152,11 @@ public class DiagnosisAiService {
 
                 Current Email Draft:
                 %s
-                """.formatted(normalizedTone, customerIssue, rdBriefJson, currentEmail);
+                """.formatted(normalizedTone, normalizedLang, langInstruction, customerIssue, rdBriefJson, currentEmail);
 
         try {
             DiagnosisAiOutput.CustomerReply reply = chatClient.prompt()
-                    .system("You are a Staff TSE writing customer-facing English support emails. Return valid JSON matching the schema.")
+                    .system("You are a Staff TSE writing customer-facing support emails. Return valid JSON matching the schema.")
                     .user(prompt)
                     .call()
                     .entity(DiagnosisAiOutput.CustomerReply.class);
@@ -151,12 +168,12 @@ public class DiagnosisAiService {
         }
 
         String text = chatClient.prompt()
-                .system("Rewrite the email in a " + normalizedTone + " tone in natural English. Return only the email body.")
+                .system("Rewrite the email in a " + normalizedTone + " tone in " + (isZh ? "Simplified Chinese" : "natural English") + ". Return only the email body.")
                 .user(prompt)
                 .call()
                 .content();
         return new DiagnosisAiOutput.CustomerReply(
-                "Update on Your Support Request (" + normalizedTone + ")",
+                isZh ? "关于您支持工单的回复更新（" + normalizedTone + "）" : "Update on Your Support Request (" + normalizedTone + ")",
                 text != null ? text.trim() : currentEmail,
                 List.of()
         );
@@ -226,7 +243,8 @@ public class DiagnosisAiService {
         return new RcaDraft("RCA: " + ticketNo, "General", "rca,triage", fallbackMd);
     }
 
-    private DiagnosisAiOutput fallbackPlainText(String userPrompt, List<KbSearchResultVO> matchedKb) {
+    private DiagnosisAiOutput fallbackPlainText(String userPrompt, List<KbSearchResultVO> matchedKb, String replyLanguage) {
+        boolean isZh = "ZH".equals(normalizeLanguage(replyLanguage));
         String rawText;
         try {
             rawText = chatClient.prompt()
@@ -248,11 +266,17 @@ public class DiagnosisAiService {
                         List.of(),
                         kbTitles
                 ),
-                new DiagnosisAiOutput.CustomerReply(
-                        "Update on Your Support Request",
-                        "Hi there,\n\nThank you for contacting us. Our engineering team is actively reviewing the logs you provided and will follow up shortly with a detailed update.\n\nBest regards,\nTechnical Support Team",
-                        List.of("Approximate UTC timestamp", "Affected endpoint or user environment")
-                )
+                isZh
+                        ? new DiagnosisAiOutput.CustomerReply(
+                                "关于您支持工单的跟进更新",
+                                "您好，\n\n感谢您联系我们。我们的工程团队正在核查您提供的日志信息，将在确认后第一时间为您同步详细排查结论。\n\n祝好，\n技术支持团队",
+                                List.of("问题发生的大致时间", "受影响的接口或终端环境")
+                        )
+                        : new DiagnosisAiOutput.CustomerReply(
+                                "Update on Your Support Request",
+                                "Hi there,\n\nThank you for contacting us. Our engineering team is actively reviewing the logs you provided and will follow up shortly with a detailed update.\n\nBest regards,\nTechnical Support Team",
+                                List.of("Approximate UTC timestamp", "Affected endpoint or user environment")
+                        )
         );
     }
 
@@ -260,7 +284,8 @@ public class DiagnosisAiService {
             String customerIssue,
             LogDenoisingResult logResult,
             List<KbSearchResultVO> matchedKb,
-            String tone
+            String tone,
+            String replyLanguage
     ) {
         String kbSection = matchedKb.isEmpty()
                 ? "None matched above similarity threshold."
@@ -272,6 +297,9 @@ public class DiagnosisAiService {
         return """
                 === REQUESTED EMAIL TONE ===
                 %s
+
+                === REQUESTED REPLY LANGUAGE ===
+                %s (%s)
 
                 === CUSTOMER ISSUE DESCRIPTION ===
                 %s
@@ -289,6 +317,8 @@ public class DiagnosisAiService {
                 %s
                 """.formatted(
                 tone,
+                replyLanguage,
+                "ZH".equals(replyLanguage) ? "Simplified Chinese" : "English",
                 customerIssue,
                 logResult.traceIds().isEmpty() ? "None" : String.join(", ", logResult.traceIds()),
                 logResult.httpStatuses().isEmpty() ? "None" : String.join(", ", logResult.httpStatuses()),
@@ -298,6 +328,17 @@ public class DiagnosisAiService {
                 logResult.denoisedLog().isBlank() ? "(No logs provided)" : logResult.denoisedLog(),
                 kbSection
         );
+    }
+
+    public String normalizeLanguage(String lang) {
+        if (lang == null || lang.isBlank()) {
+            return "EN";
+        }
+        String upper = lang.trim().toUpperCase();
+        if (upper.startsWith("ZH") || upper.equals("CN")) {
+            return "ZH";
+        }
+        return "EN";
     }
 
     private List<String> extractKeyLines(String denoisedLog) {

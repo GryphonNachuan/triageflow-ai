@@ -30,9 +30,9 @@ flowchart LR
   1. **PII Redaction**: Line-streaming regex masking for IPv4 addresses, emails, JWTs, Bearer/API keys, credentials, and phone numbers — zero raw PII is ever sent to LLMs or stored in PostgreSQL.
   2. **Log Denoising & Metadata Extraction**: Filters verbose `DEBUG`/`INFO` noise while retaining `ERROR`/`WARN`/`Exception`/`4xx`/`5xx` lines (`±3` lines context), extracts `Request-ID`/`Trace-ID`, deduplicates frames, and caps summaries at 6,000 characters.
   3. **RAG Knowledge Base Lookup**: Heading-aware Markdown chunking indexed into PostgreSQL `pgvector` (`1024`-dim `BAAI/bge-m3` with HNSW cosine index).
-  4. **Dual-Perspective Structured Output**: Simultaneously produces a **Chinese R&D Escalation Brief** (Jira-ready Markdown, severity `P0`–`P3`, confidence score, debug commands) and an **English Customer Reply Draft** (`FORMAL` / `APOLOGETIC` / `CONCISE` tones).
+  4. **Dual-Perspective Structured Output**: Simultaneously produces a **Chinese R&D Escalation Brief** (Jira-ready Markdown, severity `P0`–`P3`, confidence score, debug commands) and a **Bilingual Customer Reply Draft (`EN` / `中文`)** with one-click tone (`FORMAL` / `APOLOGETIC` / `CONCISE`) and language switching.
 - **Knowledge Base Flywheel**: Mark tickets as `ACCURATE` / `INACCURATE` and promote resolved tickets into standardized English RCA Markdown articles automatically chunked and embedded into `vector_store`.
-- **Guest-Friendly + JWT RBAC**: Visitors can test all 3 built-in demo presets immediately without registering, and use the top-bar **Demo Role Switcher (`TSE` ⇄ `Admin`)** to verify role-based access control on Knowledge Base mutations.
+- **Guest-Friendly + JWT RBAC**: Visitors can test all 3 built-in bilingual demo presets immediately without registering, and use the top-bar **Demo Role Switcher (`TSE` ⇄ `Admin`)** to verify role-based access control on Knowledge Base mutations.
 - **Cost & Abuse Protection**: Dual-layer Caffeine rate limiting (per-IP hourly quota + global daily circuit breaker) with graceful fallback.
 - **Bilingual UI (`EN / 中文`)**: Built with Vue 3, TypeScript, Tailwind CSS, Element Plus, and `vue-i18n` (default `en-US`).
 
@@ -91,9 +91,9 @@ cd frontend && npm install && npm run dev
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/health`, `/api/v1/health/ai` | Public | DB (`pgvector`) & SiliconFlow AI connectivity check |
 | `POST` | `/api/v1/auth/login`, `/demo-switch` | Public | JWT login & instant `TSE`/`ADMIN` role switcher |
-| `GET` | `/api/v1/triage/presets` | Public | 3 built-in demo triage scenarios |
-| `POST` | `/api/v1/triage/analyze` | Public | `multipart/form-data` → `text/event-stream` 4-step SSE diagnosis |
-| `POST` | `/api/v1/triage/tickets/{id}/regenerate-email` | Public | Rewrite customer email in `FORMAL` / `APOLOGETIC` / `CONCISE` tone |
+| `GET` | `/api/v1/triage/presets` | Public | 3 built-in bilingual (`EN` / `ZH`) demo triage scenarios |
+| `POST` | `/api/v1/triage/analyze` | Public | `multipart/form-data` (`replyLanguage: EN\|ZH`) → `text/event-stream` 4-step SSE diagnosis |
+| `POST` | `/api/v1/triage/tickets/{id}/regenerate-email` | Public | Rewrite customer email by `tone` (`FORMAL` / `APOLOGETIC` / `CONCISE`) & `language` (`EN` / `ZH`) |
 | `POST` | `/api/v1/triage/tickets/{id}/feedback` | Public | Submit `ACCURATE` / `INACCURATE` feedback |
 | `POST` | `/api/v1/triage/tickets/{id}/promote-kb` | `ADMIN` | Convert resolved ticket into RCA Markdown & index into `pgvector` |
 | `GET` | `/api/v1/kb/documents`, `/api/v1/kb/search` | Public | List RCA articles & semantic vector search |
