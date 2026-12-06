@@ -1,0 +1,58 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: triageflow-backend
+  config:
+    # Auto-load root .env during local dev (OS env vars still take precedence)
+    import:
+      - optional:file:../.env[.properties]
+      - optional:file:.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:triageflow}
+    username: ${POSTGRES_USER:triageflow_user}
+    password: ${POSTGRES_PASSWORD:change_me_in_dev}
+    driver-class-name: org.postgresql.Driver
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  ai:
+    openai:
+      api-key: ${SILICONFLOW_API_KEY:sk-placeholder}
+      # CRITICAL: Do NOT append /v1 suffix; Spring AI appends /v1/chat/completions and /v1/embeddings
+      base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn}
+      chat:
+        options:
+          model: ${SILICONFLOW_CHAT_MODEL:deepseek-ai/DeepSeek-V3.2}
+          temperature: 0.2
+      embedding:
+        options:
+          model: ${SILICONFLOW_EMBEDDING_MODEL:BAAI/bge-m3}
+    vectorstore:
+      pgvector:
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        dimensions: 1024
+        initialize-schema: false
+        schema-name: public
+        table-name: vector_store
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+triageflow:
+  security:
+    jwt-secret: ${JWT_SECRET:change_me_to_at_least_32_chars_random_secret}
+  rate-limit:
+    daily-quota: ${TRIAGE_DAILY_QUOTA:50}
