@@ -1,0 +1,54 @@
+# === Secrets & Environment (CRITICAL: never commit) ===
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# === Java / Spring Boot / Maven ===
+target/
+!.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+*.class
+*.jar
+*.war
+*.ear
+*.nar
+hs_err_pid*
+replay_pid*
+
+# === Node / Vue 3 / TypeScript / Vite ===
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# === Logs & Temporary Files ===
+logs/
+*.log
+tmp/
+temp/
+
+# === IDE & Editors ===
+.idea/
+*.iws
+*.iml
+*.ipr
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+
+# === OS Generated ===
+.DS_Store
+Thumbs.db
+Desktop.ini
