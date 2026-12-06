@@ -6,7 +6,7 @@
 **核心定位**：面向出海 SaaS、智能硬件及 B2B 软件团队的轻量级排障工作台，打通技术支持工程师（TSE）与内部研发（R&D）之间的日志排查、知识库溯源与英文客户沟通闭环。  
 
 ### 1.1 核心业务场景
-1. **客户英文反馈 + 杂乱日志快速分诊**：上传 `.log` 文件或粘贴原始日志，自动脱敏敏感信息（PII）并降噪，结合知识库（RAG）输出**内部研发中文简报**与**海外客户英文回复草稿**。
+1. **客户中/英文反馈 + 杂乱日志快速分诊**：上传 `.log` 文件或粘贴原始日志，自动脱敏敏感信息（PII）并降噪，结合知识库（RAG）输出**内部研发中文简报**与**支持中/英双语切换的客户回复草稿**。
 2. **工单升级（L2 → L3）防扯皮交接**：自动提取时间窗口、核心异常堆栈、Request-ID 与排查命令，生成标准化的 Markdown/Jira 交接单。
 3. **离线大日志包分析**：流式读取大文件并聚类 `ERROR/WARN` 核心报错，避免超出 LLM 上下文限制。
 4. **知识库沉淀飞轮**：支持对诊断结果标记反馈，并将已解决的高质量工单**一键转化为标准 RCA Markdown 文档**，自动切片并写入向量库。
@@ -220,9 +220,9 @@ CREATE TABLE triage_ticket (
 - `POST /api/v1/auth/demo-switch`：入参 `{ "role": "ADMIN" | "TSE" }`，直接返回对应演示账号的 JWT。
 
 ### 5.2 诊断与工单管理
-- `GET /api/v1/triage/presets`：获取 3 个内置一键演示场景（Webhook 验签失败 / MySQL 慢查询引发 504 / iOS WebView 剪贴板兼容）。
+- `GET /api/v1/triage/presets`：获取 3 个内置一键演示场景（Webhook 验签失败 / MySQL 慢查询引发 504 / iOS WebView 剪贴板兼容），返回中英双语标题（`title` / `titleZh`）与双语客户问题描述（`customerIssue` / `customerIssueZh`）。
 - `POST /api/v1/triage/analyze`（**`Content-Type: multipart/form-data`**，响应 **`text/event-stream`**）
-  - 入参：`customerIssue` (String, 必填), `logText` (String, 选填), `logFile` (MultipartFile, 选填, ≤5MB), `tone` (`FORMAL|APOLOGETIC|CONCISE`), `presetKey` (String, 选填)
+  - 入参：`customerIssue` (String, 必填, 支持中/英文), `logText` (String, 选填), `logFile` (MultipartFile, 选填, ≤5MB), `tone` (`FORMAL|APOLOGETIC|CONCISE`), `replyLanguage` (`EN|ZH`, 默认 `EN`), `presetKey` (String, 选填)
   - **SSE 事件规范**：
     ```text
     event: step
@@ -243,7 +243,7 @@ CREATE TABLE triage_ticket (
     event: done
     data: {"ticketId": 101}
     ```
-- `POST /api/v1/triage/tickets/{id}/regenerate-email`：入参 `{ "tone": "APOLOGETIC" | "CONCISE" | "FORMAL" }`，仅重新生成英文邮件草稿。
+- `POST /api/v1/triage/tickets/{id}/regenerate-email`：入参 `{ "tone": "APOLOGETIC" | "CONCISE" | "FORMAL", "language": "EN" | "ZH" }`，支持一键切换语气与回复语言（英文 / 中文）重新生成客户回复草稿。
 - `POST /api/v1/triage/tickets/{id}/feedback`：入参 `{ "status": "ACCURATE" | "INACCURATE" }`。
 - `POST /api/v1/triage/tickets/{id}/promote-kb`（需 `ADMIN` 权限）：调用 LLM 将该工单整理为标准英文 RCA Markdown，预览或直接入库并写入 `vector_store`。
 - `GET /api/v1/triage/tickets`：分页查询历史诊断工单。
@@ -286,7 +286,7 @@ public record DiagnosisAiOutput(
 - **防幻觉约束**：
   1. 严格基于提供的脱敏日志和知识库片段推理，**严禁编造日志中不存在的报错代码或 Request-ID**。
   2. 若日志信息不足以确认根因，必须如实降低 `confidenceScore`（< 60），并在 `infoNeededFromCustomerEn` 中列出需要客户补充的具体信息。
-  3. `rdBrief` 字段必须使用**精准的中文技术术语**（便于直接贴进国内研发 Jira）；`customerReply` 字段必须使用**地道、礼貌、无中式英语腔的英文**，严格遵循用户指定的 `tone`（Formal / Apologetic / Concise）。
+  3. `rdBrief` 字段必须使用**精准的中文技术术语**（便于直接贴进国内研发 Jira）；`customerReply` 字段严格遵循用户指定的 `replyLanguage`（`EN` 使用地道、礼貌、无中式英语腔的英文；`ZH` 使用礼貌、专业、清晰的简体中文）以及 `tone`（Formal / Apologetic / Concise）。
 
 ---
 
@@ -297,13 +297,13 @@ public record DiagnosisAiOutput(
    - 右侧：`EN / 中文` 切换按钮（默认 `EN`）+ `Role Switcher`（当前角色胶囊标签，支持一键切换 `TSE` / `Admin`）。
 2. **主工作台 (`WorkspaceView`) — 左右分栏布局**：
    - **左侧（输入区）**：
-     - 顶部放置 **3 个一键填入演示场景按钮**（Webhook / 504 Timeout / iOS WebView）。
-     - 客户英文问题描述输入框 + 日志输入区（支持粘贴文本或拖拽 `.log` 文件）。
-     - 英文回复语气选择器 + `Start Diagnosis` 主按钮。
+     - 顶部放置 **3 个一键填入演示场景按钮**（Webhook / 504 Timeout / iOS WebView），随当前界面语言自动展示中/英文标题与问题描述。
+     - 客户问题描述输入框（支持中/英文）+ 日志输入区（支持粘贴文本或拖拽 `.log` 文件）。
+     - 回复语气选择器（`FORMAL` / `APOLOGETIC` / `CONCISE`）+ 回复语言选择器（`English` / `中文`）+ `Start Diagnosis` 主按钮。
    - **右侧（实时诊断与双视角结果区）**：
      - 顶部：**4 步实时进度条（SSE Stepper）**，显示脱敏数量、日志压缩率与命中知识库数量。
      - 卡片 1 — **内部研发简报 (R&D Brief)**：展示严重等级徽章、置信度进度条、中文根因分析、可一键复制的排查命令代码块、命中知识库引用卡片，右上角提供 **`Copy for Jira (Markdown)`** 按钮。
-     - 卡片 2 — **英文客户回复 (Customer Reply)**：展示英文邮件标题与正文，支持 **`Copy Email`**、**一键切换语气重生成**，底部提供 `Accurate / Inaccurate` 反馈按钮与 `Promote to KB`（沉淀知识库）按钮。
+     - 卡片 2 — **客户回复草稿 (Customer Reply)**：展示客户邮件标题与正文，支持 **`Copy Email`**、**一键切换语气与回复语言（EN / 中文）重生成**，底部提供 `Accurate / Inaccurate` 反馈按钮与 `Promote to KB`（沉淀知识库）按钮。
 
 ---
 

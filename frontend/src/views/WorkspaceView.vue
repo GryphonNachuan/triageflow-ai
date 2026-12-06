@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useTriageStore } from '@/stores/triage'
+import { useLocaleStore } from '@/stores/locale'
 import SseStepper from '@/components/SseStepper.vue'
 import RdBriefCard from '@/components/RdBriefCard.vue'
 import EmailDraftCard from '@/components/EmailDraftCard.vue'
@@ -10,11 +11,13 @@ import type { TicketDetail, TriagePreset } from '@/types'
 
 const { t } = useI18n()
 const triage = useTriageStore()
+const localeStore = useLocaleStore()
 
 const customerIssue = ref('')
 const logText = ref('')
 const selectedFile = ref<File | null>(null)
 const tone = ref<'FORMAL' | 'APOLOGETIC' | 'CONCISE'>('FORMAL')
+const replyLanguage = ref<'EN' | 'ZH'>(localeStore.current === 'zh-CN' ? 'ZH' : 'EN')
 const activePresetKey = ref('')
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
@@ -22,9 +25,35 @@ onMounted(() => {
   triage.loadPresets()
 })
 
+function isZhLocale() {
+  return localeStore.current === 'zh-CN'
+}
+
+function getPresetTitle(p: TriagePreset) {
+  return isZhLocale() && p.titleZh ? p.titleZh : p.title
+}
+
+function getPresetIssue(p: TriagePreset) {
+  return isZhLocale() && p.customerIssueZh ? p.customerIssueZh : p.customerIssue
+}
+
+// Keep active preset issue & default reply language synced when user switches EN / 中文
+watch(
+  () => localeStore.current,
+  (newLocale) => {
+    replyLanguage.value = newLocale === 'zh-CN' ? 'ZH' : 'EN'
+    if (activePresetKey.value) {
+      const matched = triage.presets.find((p) => p.presetKey === activePresetKey.value)
+      if (matched) {
+        customerIssue.value = getPresetIssue(matched)
+      }
+    }
+  }
+)
+
 function applyPreset(preset: TriagePreset) {
   activePresetKey.value = preset.presetKey
-  customerIssue.value = preset.customerIssue
+  customerIssue.value = getPresetIssue(preset)
   logText.value = preset.sampleLog.trim()
   tone.value = preset.defaultTone
   selectedFile.value = null
@@ -48,7 +77,7 @@ function clearFile() {
 
 async function startDiagnosis() {
   if (!customerIssue.value.trim()) {
-    ElMessage.warning('Please enter a customer issue description')
+    ElMessage.warning(isZhLocale() ? '请输入客户问题描述' : 'Please enter a customer issue description')
     return
   }
   const fd = new FormData()
@@ -60,6 +89,7 @@ async function startDiagnosis() {
     fd.append('logFile', selectedFile.value)
   }
   fd.append('tone', tone.value)
+  fd.append('replyLanguage', replyLanguage.value)
   if (activePresetKey.value) {
     fd.append('presetKey', activePresetKey.value)
   }
@@ -86,7 +116,7 @@ function onTicketUpdated(updated: TicketDetail) {
     <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
       <!-- Left Column: Input & Presets -->
       <section class="space-y-4 lg:col-span-5">
-        <!-- Demo Presets -->
+        <!-- Demo Presets (Bilingual) -->
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div class="mb-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
             ⚡ {{ t('workspace.presets') }}
@@ -104,7 +134,7 @@ function onTicketUpdated(updated: TicketDetail) {
                   : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40'
               "
             >
-              <span class="font-medium">{{ p.title }}</span>
+              <span class="font-medium">{{ getPresetTitle(p) }}</span>
               <span class="ml-2 shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 shadow-sm">
                 {{ p.category }}
               </span>
@@ -161,22 +191,32 @@ function onTicketUpdated(updated: TicketDetail) {
             </div>
           </div>
 
-          <!-- Tone & Submit -->
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div class="flex items-center gap-2">
-              <span class="text-xs font-semibold text-slate-600">{{ t('workspace.tone') }}:</span>
-              <el-radio-group v-model="tone" size="small">
-                <el-radio-button value="FORMAL">{{ t('workspace.tones.FORMAL') }}</el-radio-button>
-                <el-radio-button value="APOLOGETIC">{{ t('workspace.tones.APOLOGETIC') }}</el-radio-button>
-                <el-radio-button value="CONCISE">{{ t('workspace.tones.CONCISE') }}</el-radio-button>
-              </el-radio-group>
+          <!-- Tone, Reply Language & Submit -->
+          <div class="space-y-3 pt-1">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-slate-600">{{ t('workspace.tone') }}:</span>
+                <el-radio-group v-model="tone" size="small">
+                  <el-radio-button value="FORMAL">{{ t('workspace.tones.FORMAL') }}</el-radio-button>
+                  <el-radio-button value="APOLOGETIC">{{ t('workspace.tones.APOLOGETIC') }}</el-radio-button>
+                  <el-radio-button value="CONCISE">{{ t('workspace.tones.CONCISE') }}</el-radio-button>
+                </el-radio-group>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-slate-600">{{ t('workspace.replyLanguage') }}:</span>
+                <el-radio-group v-model="replyLanguage" size="small">
+                  <el-radio-button value="EN">{{ t('workspace.languages.EN') }}</el-radio-button>
+                  <el-radio-button value="ZH">{{ t('workspace.languages.ZH') }}</el-radio-button>
+                </el-radio-group>
+              </div>
             </div>
 
             <el-button
               type="primary"
               size="large"
               :loading="triage.analyzing"
-              class="w-full sm:w-auto"
+              class="w-full"
               @click="startDiagnosis"
             >
               {{ triage.analyzing ? t('workspace.analyzing') : t('workspace.startBtn') }}

@@ -31,7 +31,10 @@ public class TriageController {
     private final TriagePresetService triagePresetService;
     private final TriageService triageService;
 
-    public record RegenerateEmailRequest(@NotBlank(message = "tone is required") String tone) {}
+    public record RegenerateEmailRequest(
+            @NotBlank(message = "tone is required") String tone,
+            String language
+    ) {}
 
     public record FeedbackRequest(@NotBlank(message = "status is required") String status) {}
 
@@ -52,6 +55,7 @@ public class TriageController {
             @RequestParam(value = "logText", required = false) String logText,
             @RequestPart(value = "logFile", required = false) MultipartFile logFile,
             @RequestParam(value = "tone", defaultValue = "FORMAL") String tone,
+            @RequestParam(value = "replyLanguage", defaultValue = "EN") String replyLanguage,
             @RequestParam(value = "presetKey", required = false) String presetKey,
             HttpServletRequest request,
             Authentication authentication
@@ -62,7 +66,7 @@ public class TriageController {
         String combinedLog = combineLogs(logText, logFile);
         String clientIp = extractClientIp(request);
         String actor = resolveActor(authentication);
-        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, clientIp, actor);
+        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, replyLanguage, clientIp, actor);
     }
 
     @GetMapping("/tickets")
@@ -83,7 +87,7 @@ public class TriageController {
             @PathVariable Long id,
             @Valid @RequestBody RegenerateEmailRequest request
     ) {
-        return ApiResponse.ok(triageService.regenerateEmail(id, request.tone()));
+        return ApiResponse.ok(triageService.regenerateEmail(id, request.tone(), request.language()));
     }
 
     @PostMapping("/tickets/{id}/feedback")
