@@ -56,3 +56,6 @@ triageflow:
     jwt-secret: ${JWT_SECRET:change_me_to_at_least_32_chars_random_secret}
   rate-limit:
     daily-quota: ${TRIAGE_DAILY_QUOTA:50}
+  kb:
+    seed-enabled: ${KB_SEED_ENABLED:true}
+    seed-dir: ${KB_SEED_DIR:../knowledge-base}
