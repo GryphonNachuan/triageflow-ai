@@ -21,6 +21,13 @@ public class DiagnosisAiService {
     private final ChatClient chatClient;
     private final String systemPrompt;
 
+    public record RcaDraft(
+            String title,
+            String category,
+            String tags,
+            String contentMd
+    ) {}
+
     public DiagnosisAiService(
             ChatClient chatClient,
             @Value("classpath:prompts/triage-system.st") Resource systemPromptResource
@@ -101,6 +108,122 @@ public class DiagnosisAiService {
         );
 
         return new DiagnosisAiOutput(rdBrief, reply);
+    }
+
+    public DiagnosisAiOutput.CustomerReply regenerateCustomerReply(
+            String customerIssue,
+            String rdBriefJson,
+            String currentEmail,
+            String newTone
+    ) {
+        String normalizedTone = normalizeTone(newTone);
+        String prompt = """
+                Rewrite the customer support email below in the requested tone: %s.
+                Rules:
+                - Write natural, idiomatic, polite English (no Chinglish).
+                - Preserve all factual technical details and Request-IDs; do NOT invent new facts.
+                - Tone definitions:
+                  * FORMAL: Professional, structured, reassuring enterprise support tone.
+                  * APOLOGETIC: Empathetic, sincerely apologetic for the disruption, proactive with mitigation steps.
+                  * CONCISE: Brief, direct, bullet-pointed, action-oriented for busy engineering stakeholders.
+
+                Customer Issue:
+                %s
+
+                Internal R&D Brief Context (JSON):
+                %s
+
+                Current Email Draft:
+                %s
+                """.formatted(normalizedTone, customerIssue, rdBriefJson, currentEmail);
+
+        try {
+            DiagnosisAiOutput.CustomerReply reply = chatClient.prompt()
+                    .system("You are a Staff TSE writing customer-facing English support emails. Return valid JSON matching the schema.")
+                    .user(prompt)
+                    .call()
+                    .entity(DiagnosisAiOutput.CustomerReply.class);
+            if (reply != null && reply.emailBodyEn() != null && !reply.emailBodyEn().isBlank()) {
+                return reply;
+            }
+        } catch (Exception ex) {
+            log.warn("Structured tone regeneration failed, falling back to plain text: {}", ex.getMessage());
+        }
+
+        String text = chatClient.prompt()
+                .system("Rewrite the email in a " + normalizedTone + " tone in natural English. Return only the email body.")
+                .user(prompt)
+                .call()
+                .content();
+        return new DiagnosisAiOutput.CustomerReply(
+                "Update on Your Support Request (" + normalizedTone + ")",
+                text != null ? text.trim() : currentEmail,
+                List.of()
+        );
+    }
+
+    public RcaDraft generateRcaDraft(
+            String ticketNo,
+            String customerIssue,
+            String sanitizedLogSummary,
+            String rdBriefJson
+    ) {
+        String prompt = """
+                Convert this resolved support ticket into a clean, reusable English Root Cause Analysis (RCA) Markdown article for an internal engineering knowledge base.
+                Rules:
+                - `title`: Concise English RCA title (e.g., "RCA: Webhook HMAC-SHA256 Signature Verification Failure").
+                - `category`: Single short category word (e.g., Nginx, Webhook, Database, Mobile, Auth, General).
+                - `tags`: Comma-separated lowercase keywords (3-6 tags).
+                - `contentMd`: Well-structured English Markdown with headings:
+                  # <Title>
+                  ## Symptoms
+                  ## Root Cause
+                  ## Diagnostic Commands
+                  ## Resolution & Remediation
+                  ## Customer Communication Guidance
+                - NEVER include raw PII; only use the sanitized details provided.
+
+                Ticket No: %s
+                Customer Issue:
+                %s
+
+                Sanitized Log Summary:
+                %s
+
+                R&D Brief (JSON):
+                %s
+                """.formatted(ticketNo, customerIssue, sanitizedLogSummary, rdBriefJson);
+
+        try {
+            RcaDraft draft = chatClient.prompt()
+                    .system("You are a Staff Site Reliability Engineer authoring standardized English RCA Markdown articles. Return valid JSON matching the schema.")
+                    .user(prompt)
+                    .call()
+                    .entity(RcaDraft.class);
+            if (draft != null && draft.contentMd() != null && !draft.contentMd().isBlank()) {
+                return draft;
+            }
+        } catch (Exception ex) {
+            log.warn("Structured RCA generation failed, using template fallback: {}", ex.getMessage());
+        }
+
+        String fallbackMd = """
+                # RCA: Ticket %s
+
+                ## Symptoms
+                %s
+
+                ## Sanitized Log Evidence
+                ```text
+                %s
+                ```
+
+                ## R&D Analysis
+                ```json
+                %s
+                ```
+                """.formatted(ticketNo, customerIssue, sanitizedLogSummary, rdBriefJson);
+        return new RcaDraft("RCA: " + ticketNo, "General", "rca,triage", fallbackMd);
     }
 
     private DiagnosisAiOutput fallbackPlainText(String userPrompt, List<KbSearchResultVO> matchedKb) {

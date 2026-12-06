@@ -8,8 +8,11 @@ import com.triageflow.model.vo.TriagePresetVO;
 import com.triageflow.service.TriagePresetService;
 import com.triageflow.service.TriageService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -28,6 +31,12 @@ public class TriageController {
     private final TriagePresetService triagePresetService;
     private final TriageService triageService;
 
+    public record RegenerateEmailRequest(@NotBlank(message = "tone is required") String tone) {}
+
+    public record FeedbackRequest(@NotBlank(message = "status is required") String status) {}
+
+    public record PromoteKbRequest(String category, String tags, Boolean previewOnly) {}
+
     @GetMapping("/presets")
     public ApiResponse<List<TriagePresetVO>> presets() {
         return ApiResponse.ok(triagePresetService.getPresets());
@@ -44,14 +53,16 @@ public class TriageController {
             @RequestPart(value = "logFile", required = false) MultipartFile logFile,
             @RequestParam(value = "tone", defaultValue = "FORMAL") String tone,
             @RequestParam(value = "presetKey", required = false) String presetKey,
-            HttpServletRequest request
+            HttpServletRequest request,
+            Authentication authentication
     ) throws IOException {
         if (customerIssue == null || customerIssue.isBlank()) {
             throw new IllegalArgumentException("customerIssue is required");
         }
         String combinedLog = combineLogs(logText, logFile);
         String clientIp = extractClientIp(request);
-        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, clientIp, "guest");
+        String actor = resolveActor(authentication);
+        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, clientIp, actor);
     }
 
     @GetMapping("/tickets")
@@ -65,6 +76,41 @@ public class TriageController {
     @GetMapping("/tickets/{id}")
     public ApiResponse<TicketDetailVO> getTicket(@PathVariable Long id) {
         return ApiResponse.ok(triageService.getTicketDetail(id));
+    }
+
+    @PostMapping("/tickets/{id}/regenerate-email")
+    public ApiResponse<TicketDetailVO> regenerateEmail(
+            @PathVariable Long id,
+            @Valid @RequestBody RegenerateEmailRequest request
+    ) {
+        return ApiResponse.ok(triageService.regenerateEmail(id, request.tone()));
+    }
+
+    @PostMapping("/tickets/{id}/feedback")
+    public ApiResponse<TicketDetailVO> submitFeedback(
+            @PathVariable Long id,
+            @Valid @RequestBody FeedbackRequest request
+    ) {
+        return ApiResponse.ok(triageService.submitFeedback(id, request.status()));
+    }
+
+    @PostMapping("/tickets/{id}/promote-kb")
+    public ApiResponse<TriageService.PromoteKbResultVO> promoteToKb(
+            @PathVariable Long id,
+            @RequestBody(required = false) PromoteKbRequest request,
+            Authentication authentication
+    ) {
+        String category = request != null ? request.category() : null;
+        String tags = request != null ? request.tags() : null;
+        boolean previewOnly = request != null && Boolean.TRUE.equals(request.previewOnly());
+        return ApiResponse.ok(triageService.promoteToKb(id, category, tags, previewOnly, resolveActor(authentication)));
+    }
+
+    private String resolveActor(Authentication auth) {
+        if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getPrincipal())) {
+            return auth.getName();
+        }
+        return "guest";
     }
 
     private String combineLogs(String logText, MultipartFile logFile) throws IOException {

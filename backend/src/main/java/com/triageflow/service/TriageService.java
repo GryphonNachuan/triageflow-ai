@@ -43,10 +43,18 @@ public class TriageService {
     private final PiiMaskingService piiMaskingService;
     private final LogDenoisingService logDenoisingService;
     private final KbSearchService kbSearchService;
+    private final KbDocumentService kbDocumentService;
     private final DiagnosisAiService diagnosisAiService;
     private final RateLimitGuard rateLimitGuard;
     private final TriageTicketMapper triageTicketMapper;
     private final ObjectMapper objectMapper;
+
+    public record PromoteKbResultVO(
+            Long ticketId,
+            boolean previewOnly,
+            DiagnosisAiService.RcaDraft draft,
+            com.triageflow.model.entity.KbDocument kbDocument
+    ) {}
 
     private final ExecutorService sseExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -149,6 +157,94 @@ public class TriageService {
             throw new IllegalArgumentException("Triage ticket not found: id=" + id);
         }
         return toDetailVO(ticket);
+    }
+
+    public TicketDetailVO regenerateEmail(Long ticketId, String tone) {
+        TriageTicket ticket = triageTicketMapper.selectById(ticketId);
+        if (ticket == null) {
+            throw new IllegalArgumentException("Triage ticket not found: id=" + ticketId);
+        }
+        String normalizedTone = normalizeTone(tone);
+        DiagnosisAiOutput.CustomerReply updatedReply = diagnosisAiService.regenerateCustomerReply(
+                ticket.getCustomerIssue(),
+                ticket.getRdBriefJson(),
+                ticket.getCustomerEmailEn(),
+                normalizedTone
+        );
+        ticket.setEmailTone(normalizedTone);
+        ticket.setCustomerEmailEn(formatCustomerEmailForStorage(updatedReply));
+        triageTicketMapper.updateById(ticket);
+
+        TicketDetailVO vo = toDetailVO(ticket);
+        return new TicketDetailVO(
+                vo.id(), vo.ticketNo(), vo.customerIssue(), vo.rawLogSummary(),
+                vo.piiMaskedCount(), vo.extractedTraceIds(), vo.matchedKbDocs(),
+                vo.rdBrief(), updatedReply, vo.emailTone(), vo.feedbackStatus(),
+                vo.promotedToKb(), false, vo.createdBy(), vo.createdAt()
+        );
+    }
+
+    public TicketDetailVO submitFeedback(Long ticketId, String status) {
+        TriageTicket ticket = triageTicketMapper.selectById(ticketId);
+        if (ticket == null) {
+            throw new IllegalArgumentException("Triage ticket not found: id=" + ticketId);
+        }
+        String normalized = status != null ? status.trim().toUpperCase() : "";
+        if (!normalized.equals("ACCURATE") && !normalized.equals("INACCURATE")) {
+            throw new IllegalArgumentException("Feedback status must be ACCURATE or INACCURATE");
+        }
+        ticket.setFeedbackStatus(normalized);
+        triageTicketMapper.updateById(ticket);
+        return toDetailVO(ticket);
+    }
+
+    public PromoteKbResultVO promoteToKb(
+            Long ticketId,
+            String overrideCategory,
+            String overrideTags,
+            boolean previewOnly,
+            String actor
+    ) {
+        TriageTicket ticket = triageTicketMapper.selectById(ticketId);
+        if (ticket == null) {
+            throw new IllegalArgumentException("Triage ticket not found: id=" + ticketId);
+        }
+        DiagnosisAiService.RcaDraft generated = diagnosisAiService.generateRcaDraft(
+                ticket.getTicketNo(),
+                ticket.getCustomerIssue(),
+                ticket.getRawLogSummary(),
+                ticket.getRdBriefJson()
+        );
+
+        String finalCategory = (overrideCategory != null && !overrideCategory.isBlank())
+                ? overrideCategory.trim()
+                : (generated.category() != null && !generated.category().isBlank() ? generated.category() : "General");
+        String finalTags = (overrideTags != null && !overrideTags.isBlank())
+                ? overrideTags.trim()
+                : (generated.tags() != null ? generated.tags() : "");
+
+        DiagnosisAiService.RcaDraft finalDraft = new DiagnosisAiService.RcaDraft(
+                generated.title(),
+                finalCategory,
+                finalTags,
+                generated.contentMd()
+        );
+
+        if (previewOnly) {
+            return new PromoteKbResultVO(ticketId, true, finalDraft, null);
+        }
+
+        var kbDoc = kbDocumentService.createDocument(
+                finalDraft.title(),
+                finalDraft.category(),
+                finalDraft.tags(),
+                finalDraft.contentMd(),
+                ticketId,
+                actor != null ? actor : "admin"
+        );
+        ticket.setPromotedToKb(true);
+        triageTicketMapper.updateById(ticket);
+        return new PromoteKbResultVO(ticketId, false, finalDraft, kbDoc);
     }
 
     public TicketDetailVO toDetailVO(TriageTicket ticket) {
