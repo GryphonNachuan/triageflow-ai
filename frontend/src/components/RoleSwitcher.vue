@@ -13,9 +13,9 @@ async function handleSwitch() {
   try {
     const nextRole = auth.isAdmin ? 'TSE' : 'ADMIN'
     await auth.switchRole(nextRole)
-    ElMessage.success(`Switched role to ${nextRole}`)
+    ElMessage.success(t('nav.switchedRole', { role: nextRole }))
   } catch (err: any) {
-    ElMessage.error(err?.response?.data?.message || 'Failed to switch role')
+    ElMessage.error(err?.response?.data?.message || t('nav.switchFailed'))
   } finally {
     switching.value = false
   }

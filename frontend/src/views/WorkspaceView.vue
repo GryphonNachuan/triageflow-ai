@@ -16,6 +16,7 @@ const localeStore = useLocaleStore()
 const customerIssue = ref('')
 const logText = ref('')
 const selectedFile = ref<File | null>(null)
+const isDragging = ref(false)
 const tone = ref<'FORMAL' | 'APOLOGETIC' | 'CONCISE'>('FORMAL')
 const replyLanguage = ref<'EN' | 'ZH'>(localeStore.current === 'zh-CN' ? 'ZH' : 'EN')
 const activePresetKey = ref('')
@@ -37,7 +38,6 @@ function getPresetIssue(p: TriagePreset) {
   return isZhLocale() && p.customerIssueZh ? p.customerIssueZh : p.customerIssue
 }
 
-// Keep active preset issue & default reply language synced when user switches EN / 中文
 watch(
   () => localeStore.current,
   (newLocale) => {
@@ -59,15 +59,23 @@ function applyPreset(preset: TriagePreset) {
   selectedFile.value = null
 }
 
-function handleFileChange(ev: Event) {
-  const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
+function attachFile(file: File | undefined) {
   if (!file) return
   if (file.size > 5 * 1024 * 1024) {
-    ElMessage.error('Log file exceeds 5MB limit')
+    ElMessage.error(t('workspace.fileTooLarge'))
     return
   }
   selectedFile.value = file
+}
+
+function handleFileChange(ev: Event) {
+  const input = ev.target as HTMLInputElement
+  attachFile(input.files?.[0])
+}
+
+function handleDrop(ev: DragEvent) {
+  isDragging.value = false
+  attachFile(ev.dataTransfer?.files?.[0])
 }
 
 function clearFile() {
@@ -77,7 +85,7 @@ function clearFile() {
 
 async function startDiagnosis() {
   if (!customerIssue.value.trim()) {
-    ElMessage.warning(isZhLocale() ? '请输入客户问题描述' : 'Please enter a customer issue description')
+    ElMessage.warning(t('workspace.issueRequired'))
     return
   }
   const fd = new FormData()
@@ -90,6 +98,7 @@ async function startDiagnosis() {
   }
   fd.append('tone', tone.value)
   fd.append('replyLanguage', replyLanguage.value)
+  fd.append('uiLocale', localeStore.current)
   if (activePresetKey.value) {
     fd.append('presetKey', activePresetKey.value)
   }
@@ -99,6 +108,10 @@ async function startDiagnosis() {
   } catch (err: any) {
     ElMessage.error(err?.message || 'Diagnosis failed')
   }
+}
+
+function handleCancel() {
+  triage.cancelDiagnosis(t('workspace.cancelledMsg'))
 }
 
 function onTicketUpdated(updated: TicketDetail) {
@@ -168,9 +181,19 @@ function onTicketUpdated(updated: TicketDetail) {
               :placeholder="t('workspace.rawLogsPlaceholder')"
             />
 
-            <!-- File Attachment -->
-            <div class="mt-2 flex items-center justify-between rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-xs">
-              <label class="cursor-pointer text-indigo-600 hover:underline">
+            <!-- Real Drag & Drop File Zone -->
+            <div
+              class="mt-2 flex items-center justify-between rounded-lg border-2 border-dashed px-3 py-2.5 text-xs transition"
+              :class="
+                isDragging
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-800'
+                  : 'border-slate-300 bg-slate-50 text-slate-600 hover:border-indigo-300'
+              "
+              @dragover.prevent="isDragging = true"
+              @dragleave.prevent="isDragging = false"
+              @drop.prevent="handleDrop"
+            >
+              <label class="flex-1 cursor-pointer text-indigo-600 hover:underline">
                 <input
                   ref="fileInputRef"
                   type="file"
@@ -178,12 +201,14 @@ function onTicketUpdated(updated: TicketDetail) {
                   class="hidden"
                   @change="handleFileChange"
                 />
-                {{ selectedFile ? `📎 ${selectedFile.name}` : `📎 ${t('workspace.uploadLog')}` }}
+                <span v-if="isDragging">📥 {{ t('workspace.dropActive') }}</span>
+                <span v-else-if="selectedFile">📎 {{ selectedFile.name }}</span>
+                <span v-else>📎 {{ t('workspace.uploadLog') }}</span>
               </label>
               <button
                 v-if="selectedFile"
                 type="button"
-                class="text-rose-600 hover:underline"
+                class="ml-2 shrink-0 text-rose-600 hover:underline"
                 @click="clearFile"
               >
                 {{ t('workspace.clearFile') }}
@@ -212,22 +237,38 @@ function onTicketUpdated(updated: TicketDetail) {
               </div>
             </div>
 
-            <el-button
-              type="primary"
-              size="large"
-              :loading="triage.analyzing"
-              class="w-full"
-              @click="startDiagnosis"
-            >
-              {{ triage.analyzing ? t('workspace.analyzing') : t('workspace.startBtn') }}
-            </el-button>
+            <div class="flex gap-2">
+              <el-button
+                type="primary"
+                size="large"
+                :loading="triage.analyzing"
+                class="flex-1"
+                @click="startDiagnosis"
+              >
+                {{ triage.analyzing ? t('workspace.analyzing') : t('workspace.startBtn') }}
+              </el-button>
+              <el-button
+                v-if="triage.analyzing"
+                type="danger"
+                size="large"
+                plain
+                @click="handleCancel"
+              >
+                {{ t('workspace.cancelBtn') }}
+              </el-button>
+            </div>
           </div>
         </div>
       </section>
 
       <!-- Right Column: Real-Time SSE Stepper + Dual Perspective Cards -->
       <section class="space-y-4 lg:col-span-7">
-        <SseStepper :steps="triage.steps" />
+        <SseStepper
+          :steps="triage.steps"
+          :analyzing="triage.analyzing"
+          :elapsed-seconds="triage.elapsedSeconds"
+          @cancel="handleCancel"
+        />
 
         <el-alert
           v-if="triage.errorMsg"

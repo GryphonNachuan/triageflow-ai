@@ -38,7 +38,13 @@ public class TriageController {
 
     public record FeedbackRequest(@NotBlank(message = "status is required") String status) {}
 
-    public record PromoteKbRequest(String category, String tags, Boolean previewOnly) {}
+    public record PromoteKbRequest(
+            String title,
+            String category,
+            String tags,
+            String contentMd,
+            Boolean previewOnly
+    ) {}
 
     @GetMapping("/presets")
     public ApiResponse<List<TriagePresetVO>> presets() {
@@ -56,6 +62,7 @@ public class TriageController {
             @RequestPart(value = "logFile", required = false) MultipartFile logFile,
             @RequestParam(value = "tone", defaultValue = "FORMAL") String tone,
             @RequestParam(value = "replyLanguage", defaultValue = "EN") String replyLanguage,
+            @RequestParam(value = "uiLocale", defaultValue = "en-US") String uiLocale,
             @RequestParam(value = "presetKey", required = false) String presetKey,
             HttpServletRequest request,
             Authentication authentication
@@ -66,15 +73,17 @@ public class TriageController {
         String combinedLog = combineLogs(logText, logFile);
         String clientIp = extractClientIp(request);
         String actor = resolveActor(authentication);
-        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, replyLanguage, clientIp, actor);
+        return triageService.startAnalyzeSse(customerIssue.trim(), combinedLog, tone, replyLanguage, uiLocale, clientIp, actor);
     }
 
     @GetMapping("/tickets")
     public ApiResponse<Page<TriageTicket>> listTickets(
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String feedbackStatus
     ) {
-        return ApiResponse.ok(triageService.listTickets(page, size));
+        return ApiResponse.ok(triageService.listTickets(page, size, keyword, feedbackStatus));
     }
 
     @GetMapping("/tickets/{id}")
@@ -104,10 +113,13 @@ public class TriageController {
             @RequestBody(required = false) PromoteKbRequest request,
             Authentication authentication
     ) {
+        String title = request != null ? request.title() : null;
         String category = request != null ? request.category() : null;
         String tags = request != null ? request.tags() : null;
+        String contentMd = request != null ? request.contentMd() : null;
         boolean previewOnly = request != null && Boolean.TRUE.equals(request.previewOnly());
-        return ApiResponse.ok(triageService.promoteToKb(id, category, tags, previewOnly, resolveActor(authentication)));
+        return ApiResponse.ok(triageService.promoteToKb(
+                id, title, category, tags, contentMd, previewOnly, resolveActor(authentication)));
     }
 
     private String resolveActor(Authentication auth) {

@@ -35,18 +35,27 @@ export const authApi = {
 
 export const triageApi = {
   getPresets: () => http.get<ApiResponse<TriagePreset[]>>('/triage/presets'),
-  listTickets: (page = 1, size = 10) =>
-    http.get<ApiResponse<PageResult<TriageTicketSummary>>>('/triage/tickets', { params: { page, size } }),
+  listTickets: (page = 1, size = 10, keyword?: string, feedbackStatus?: string) =>
+    http.get<ApiResponse<PageResult<TriageTicketSummary>>>('/triage/tickets', {
+      params: { page, size, keyword: keyword || undefined, feedbackStatus: feedbackStatus || undefined }
+    }),
   getTicket: (id: number) => http.get<ApiResponse<TicketDetail>>(`/triage/tickets/${id}`),
   regenerateEmail: (id: number, tone: string, language?: 'EN' | 'ZH') =>
     http.post<ApiResponse<TicketDetail>>(`/triage/tickets/${id}/regenerate-email`, { tone, language }),
   submitFeedback: (id: number, status: 'ACCURATE' | 'INACCURATE') =>
     http.post<ApiResponse<TicketDetail>>(`/triage/tickets/${id}/feedback`, { status }),
-  promoteToKb: (id: number, payload: { category?: string; tags?: string; previewOnly?: boolean } = {}) =>
-    http.post<ApiResponse<{ ticketId: number; previewOnly: boolean; kbDocument: KbDocument | null }>>(
-      `/triage/tickets/${id}/promote-kb`,
-      payload
-    ),
+  promoteToKb: (
+    id: number,
+    payload: { title?: string; category?: string; tags?: string; contentMd?: string; previewOnly?: boolean } = {}
+  ) =>
+    http.post<
+      ApiResponse<{
+        ticketId: number
+        previewOnly: boolean
+        draft: { title: string; category: string; tags: string; contentMd: string } | null
+        kbDocument: KbDocument | null
+      }>
+    >(`/triage/tickets/${id}/promote-kb`, payload),
 
   analyzeSse: async (
     formData: FormData,
@@ -100,6 +109,7 @@ export const triageApi = {
 export const kbApi = {
   list: (params: { category?: string; keyword?: string; page?: number; size?: number }) =>
     http.get<ApiResponse<PageResult<KbDocument>>>('/kb/documents', { params }),
+  get: (id: number) => http.get<ApiResponse<KbDocument>>(`/kb/documents/${id}`),
   create: (payload: { title: string; category: string; tags: string; contentMd: string }) =>
     http.post<ApiResponse<KbDocument>>('/kb/documents', payload),
   update: (id: number, payload: { title: string; category: string; tags: string; contentMd: string }) =>

@@ -11,6 +11,8 @@ const { t } = useI18n()
 const tickets = ref<TriageTicketSummary[]>([])
 const total = ref(0)
 const page = ref(1)
+const keyword = ref('')
+const feedbackFilter = ref('ALL')
 const loading = ref(false)
 
 const drawerVisible = ref(false)
@@ -19,12 +21,22 @@ const activeDetail = ref<TicketDetail | null>(null)
 async function fetchTickets() {
   loading.value = true
   try {
-    const { data } = await triageApi.listTickets(page.value, 10)
+    const { data } = await triageApi.listTickets(
+      page.value,
+      10,
+      keyword.value || undefined,
+      feedbackFilter.value === 'ALL' ? undefined : feedbackFilter.value
+    )
     tickets.value = data.data.records
     total.value = data.data.total
   } finally {
     loading.value = false
   }
+}
+
+function handleSearch() {
+  page.value = 1
+  fetchTickets()
 }
 
 async function openDetail(id: number) {
@@ -49,6 +61,25 @@ onMounted(fetchTickets)
     </div>
 
     <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <!-- Search & Feedback Filter Bar -->
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <el-input
+          v-model="keyword"
+          :placeholder="t('history.searchPlaceholder')"
+          clearable
+          class="max-w-sm"
+          @keyup.enter="handleSearch"
+          @clear="handleSearch"
+        />
+        <el-select v-model="feedbackFilter" class="w-40" @change="handleSearch">
+          <el-option value="ALL" :label="`${t('history.feedbackFilter')}: ${t('common.all')}`" />
+          <el-option value="ACCURATE" :label="t('emailCard.accurate')" />
+          <el-option value="INACCURATE" :label="t('emailCard.inaccurate')" />
+          <el-option value="NONE" label="NONE" />
+        </el-select>
+        <el-button @click="handleSearch">{{ t('common.filter') }}</el-button>
+      </div>
+
       <el-table :data="tickets" v-loading="loading" stripe>
         <el-table-column prop="ticketNo" :label="t('history.ticketNo')" width="170">
           <template #default="{ row }">
@@ -71,7 +102,7 @@ onMounted(fetchTickets)
         <el-table-column prop="promotedToKb" :label="t('history.kbStatus')" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.promotedToKb ? 'warning' : 'info'">
-              {{ row.promotedToKb ? 'Promoted' : '—' }}
+              {{ row.promotedToKb ? t('history.promotedTag') : '—' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -95,7 +126,7 @@ onMounted(fetchTickets)
       </div>
     </div>
 
-    <el-drawer v-model="drawerVisible" :title="activeDetail?.ticketNo || 'Ticket Detail'" size="65%">
+    <el-drawer v-model="drawerVisible" :title="activeDetail?.ticketNo || t('history.detailTitle')" size="65%">
       <div v-if="activeDetail" class="space-y-4">
         <RdBriefCard :ticket="activeDetail" />
         <EmailDraftCard :ticket="activeDetail" @updated="onUpdated" />
