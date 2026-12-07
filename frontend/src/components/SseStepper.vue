@@ -4,6 +4,12 @@ import type { SseStepEvent } from '@/types'
 
 defineProps<{
   steps: SseStepEvent[]
+  analyzing?: boolean
+  elapsedSeconds?: number
+}>()
+
+const emit = defineEmits<{
+  (e: 'cancel'): void
 }>()
 
 const { t } = useI18n()
@@ -11,6 +17,21 @@ const { t } = useI18n()
 
 <template>
   <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div v-if="analyzing || (elapsedSeconds && elapsedSeconds > 0)" class="mb-3 flex items-center justify-between text-xs">
+      <div class="flex items-center gap-2 text-slate-600">
+        <span
+          v-if="analyzing"
+          class="inline-block h-2.5 w-2.5 animate-pulse rounded-full bg-indigo-600"
+        />
+        <span class="font-mono font-medium">
+          {{ t('workspace.elapsed', { sec: (elapsedSeconds || 0).toFixed(1) }) }}
+        </span>
+      </div>
+      <el-button v-if="analyzing" size="small" type="danger" plain @click="emit('cancel')">
+        {{ t('workspace.cancelBtn') }}
+      </el-button>
+    </div>
+
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
       <div
         v-for="s in steps"

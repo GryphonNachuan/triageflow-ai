@@ -68,46 +68,57 @@ public class TriageService {
             String combinedRawLog,
             String tone,
             String replyLanguage,
+            String uiLocale,
             String clientIp,
             String createdBy
     ) {
         SseEmitter emitter = new SseEmitter(180_000L);
         String resolvedTone = normalizeTone(tone);
         String resolvedLang = diagnosisAiService.normalizeLanguage(replyLanguage);
+        boolean isZhUi = uiLocale != null && uiLocale.toLowerCase().startsWith("zh");
         String resolvedUser = (createdBy == null || createdBy.isBlank()) ? "guest" : createdBy;
 
         sseExecutor.submit(() -> {
             try {
                 // Step 1: PII Masking
-                sendStep(emitter, 1, "PII_MASKING", "RUNNING", "Scanning and redacting PII sensitive data...");
+                sendStep(emitter, 1, "PII_MASKING", "RUNNING",
+                        isZhUi ? "正在扫描并脱敏日志中的 PII 敏感信息…" : "Scanning and redacting PII sensitive data...");
                 PiiMaskingResult piiResult = piiMaskingService.maskText(combinedRawLog);
-                String maskMsg = formatMaskMessage(piiResult);
+                String maskMsg = formatMaskMessage(piiResult, isZhUi);
                 sendStep(emitter, 1, "PII_MASKING", "DONE", maskMsg);
 
                 // Step 2: Log Denoising & Metadata Extraction
-                sendStep(emitter, 2, "LOG_DENOISING", "RUNNING", "Filtering noise and extracting core error frames...");
+                sendStep(emitter, 2, "LOG_DENOISING", "RUNNING",
+                        isZhUi ? "正在过滤噪音日志并提取核心异常堆栈…" : "Filtering noise and extracting core error frames...");
                 LogDenoisingResult logResult = logDenoisingService.denoise(piiResult.maskedText());
-                String denoiseMsg = String.format("Reduced %d lines to %d core lines (found %d Trace/Request IDs)",
+                String denoiseMsg = isZhUi
+                        ? String.format("已将 %d 行日志压缩至 %d 行核心报错（提取 %d 个 Trace/Request-ID）",
+                        logResult.originalLineCount(), logResult.retainedLineCount(), logResult.traceIds().size())
+                        : String.format("Reduced %d lines to %d core lines (found %d Trace/Request IDs)",
                         logResult.originalLineCount(), logResult.retainedLineCount(), logResult.traceIds().size());
                 sendStep(emitter, 2, "LOG_DENOISING", "DONE", denoiseMsg);
 
                 // Step 3: RAG Knowledge Base Retrieval
-                sendStep(emitter, 3, "RAG_RETRIEVAL", "RUNNING", "Searching internal RCA knowledge base...");
+                sendStep(emitter, 3, "RAG_RETRIEVAL", "RUNNING",
+                        isZhUi ? "正在检索内部 RCA 向量知识库…" : "Searching internal RCA knowledge base...");
                 String ragQuery = buildRagQuery(customerIssue, logResult);
                 List<KbSearchResultVO> matchedKb = kbSearchService.search(ragQuery);
                 List<TicketDetailVO.KbRef> kbRefs = deduplicateKbRefs(matchedKb);
                 sendStep(emitter, 3, "RAG_RETRIEVAL", "DONE",
-                        "Matched " + kbRefs.size() + " knowledge base article(s)");
+                        isZhUi ? "命中 " + kbRefs.size() + " 篇相关知识库文档" : "Matched " + kbRefs.size() + " knowledge base article(s)");
 
                 // Step 4: Dual-Perspective LLM Generation (with Caffeine RateLimitGuard)
                 sendStep(emitter, 4, "LLM_GENERATION", "RUNNING",
-                        "Generating R&D brief & " + ("ZH".equals(resolvedLang) ? "Chinese" : "English") + " customer reply...");
+                        isZhUi
+                                ? "正在生成研发中文简报与" + ("ZH".equals(resolvedLang) ? "中文" : "英文") + "客户回复草稿…"
+                                : "Generating R&D brief & " + ("ZH".equals(resolvedLang) ? "Chinese" : "English") + " customer reply...");
                 RateLimitDecision decision = rateLimitGuard.tryAcquire(clientIp);
                 DiagnosisAiOutput aiOutput;
                 boolean rateLimited = false;
                 if (decision.allowed()) {
                     aiOutput = diagnosisAiService.diagnose(customerIssue, logResult, matchedKb, resolvedTone, resolvedLang);
-                    sendStep(emitter, 4, "LLM_GENERATION", "DONE", "Diagnosis & dual-perspective output completed");
+                    sendStep(emitter, 4, "LLM_GENERATION", "DONE",
+                            isZhUi ? "双视角诊断与回复草稿生成完成" : "Diagnosis & dual-perspective output completed");
                 } else {
                     rateLimited = true;
                     aiOutput = diagnosisAiService.buildRateLimitedFallback(
@@ -144,13 +155,20 @@ public class TriageService {
         return emitter;
     }
 
-    public Page<TriageTicket> listTickets(int page, int size) {
+    public Page<TriageTicket> listTickets(int page, int size, String keyword, String feedbackStatus) {
         int safePage = Math.max(1, page);
         int safeSize = Math.max(1, Math.min(size, 50));
-        return triageTicketMapper.selectPage(
-                new Page<>(safePage, safeSize),
-                new LambdaQueryWrapper<TriageTicket>().orderByDesc(TriageTicket::getCreatedAt, TriageTicket::getId)
-        );
+        LambdaQueryWrapper<TriageTicket> wrapper = new LambdaQueryWrapper<>();
+        if (keyword != null && !keyword.isBlank()) {
+            String kw = keyword.trim();
+            wrapper.and(w -> w.like(TriageTicket::getTicketNo, kw)
+                    .or().like(TriageTicket::getCustomerIssue, kw));
+        }
+        if (feedbackStatus != null && !feedbackStatus.isBlank() && !"ALL".equalsIgnoreCase(feedbackStatus.trim())) {
+            wrapper.eq(TriageTicket::getFeedbackStatus, feedbackStatus.trim().toUpperCase());
+        }
+        wrapper.orderByDesc(TriageTicket::getCreatedAt, TriageTicket::getId);
+        return triageTicketMapper.selectPage(new Page<>(safePage, safeSize), wrapper);
     }
 
     public TicketDetailVO getTicketDetail(Long id) {
@@ -206,8 +224,10 @@ public class TriageService {
 
     public PromoteKbResultVO promoteToKb(
             Long ticketId,
+            String overrideTitle,
             String overrideCategory,
             String overrideTags,
+            String overrideContentMd,
             boolean previewOnly,
             String actor
     ) {
@@ -215,26 +235,36 @@ public class TriageService {
         if (ticket == null) {
             throw new IllegalArgumentException("Triage ticket not found: id=" + ticketId);
         }
-        DiagnosisAiService.RcaDraft generated = diagnosisAiService.generateRcaDraft(
-                ticket.getTicketNo(),
-                ticket.getCustomerIssue(),
-                ticket.getRawLogSummary(),
-                ticket.getRdBriefJson()
-        );
 
-        String finalCategory = (overrideCategory != null && !overrideCategory.isBlank())
-                ? overrideCategory.trim()
-                : (generated.category() != null && !generated.category().isBlank() ? generated.category() : "General");
-        String finalTags = (overrideTags != null && !overrideTags.isBlank())
-                ? overrideTags.trim()
-                : (generated.tags() != null ? generated.tags() : "");
-
-        DiagnosisAiService.RcaDraft finalDraft = new DiagnosisAiService.RcaDraft(
-                generated.title(),
-                finalCategory,
-                finalTags,
-                generated.contentMd()
-        );
+        DiagnosisAiService.RcaDraft finalDraft;
+        if (!previewOnly && overrideTitle != null && !overrideTitle.isBlank()
+                && overrideContentMd != null && !overrideContentMd.isBlank()) {
+            // Save Admin-reviewed & edited RCA draft directly without redundant LLM call
+            finalDraft = new DiagnosisAiService.RcaDraft(
+                    overrideTitle.trim(),
+                    (overrideCategory != null && !overrideCategory.isBlank()) ? overrideCategory.trim() : "General",
+                    overrideTags != null ? overrideTags.trim() : "",
+                    overrideContentMd
+            );
+        } else {
+            DiagnosisAiService.RcaDraft generated = diagnosisAiService.generateRcaDraft(
+                    ticket.getTicketNo(),
+                    ticket.getCustomerIssue(),
+                    ticket.getRawLogSummary(),
+                    ticket.getRdBriefJson()
+            );
+            String finalTitle = (overrideTitle != null && !overrideTitle.isBlank())
+                    ? overrideTitle.trim() : generated.title();
+            String finalCategory = (overrideCategory != null && !overrideCategory.isBlank())
+                    ? overrideCategory.trim()
+                    : (generated.category() != null && !generated.category().isBlank() ? generated.category() : "General");
+            String finalTags = (overrideTags != null && !overrideTags.isBlank())
+                    ? overrideTags.trim()
+                    : (generated.tags() != null ? generated.tags() : "");
+            String finalMd = (overrideContentMd != null && !overrideContentMd.isBlank())
+                    ? overrideContentMd : generated.contentMd();
+            finalDraft = new DiagnosisAiService.RcaDraft(finalTitle, finalCategory, finalTags, finalMd);
+        }
 
         if (previewOnly) {
             return new PromoteKbResultVO(ticketId, true, finalDraft, null);
@@ -347,12 +377,16 @@ public class TriageService {
                 .data(new SseStepEventVO(step, code, status, message)));
     }
 
-    private String formatMaskMessage(PiiMaskingResult res) {
+    private String formatMaskMessage(PiiMaskingResult res, boolean isZhUi) {
         if (res.totalMaskedCount() == 0) {
-            return "Scanned " + res.totalLines() + " lines, no sensitive PII detected";
+            return isZhUi
+                    ? "已扫描 " + res.totalLines() + " 行日志，未发现敏感 PII 信息"
+                    : "Scanned " + res.totalLines() + " lines, no sensitive PII detected";
         }
         String types = String.join("/", res.breakdown().keySet());
-        return String.format("Masked %d sensitive items (%s)", res.totalMaskedCount(), types);
+        return isZhUi
+                ? String.format("已脱敏 %d 项敏感信息（%s）", res.totalMaskedCount(), types)
+                : String.format("Masked %d sensitive items (%s)", res.totalMaskedCount(), types);
     }
 
     private String buildRagQuery(String customerIssue, LogDenoisingResult logResult) {
@@ -387,24 +421,31 @@ public class TriageService {
         if (reply == null) {
             return "";
         }
-        String subject = reply.subjectEn() != null ? reply.subjectEn() : "";
-        String body = reply.emailBodyEn() != null ? reply.emailBodyEn() : "";
-        return "Subject: " + subject + "\n\n" + body;
+        return writeJson(reply, "Subject: " + (reply.subjectEn() != null ? reply.subjectEn() : "")
+                + "\n\n" + (reply.emailBodyEn() != null ? reply.emailBodyEn() : ""));
     }
 
     private DiagnosisAiOutput.CustomerReply parseStoredCustomerEmail(String stored) {
         if (stored == null || stored.isBlank()) {
             return new DiagnosisAiOutput.CustomerReply("", "", List.of());
         }
-        if (stored.startsWith("Subject: ")) {
-            int splitIdx = stored.indexOf("\n\n");
+        String trimmed = stored.trim();
+        if (trimmed.startsWith("{")) {
+            DiagnosisAiOutput.CustomerReply parsed = readJson(trimmed, new TypeReference<>() {}, null);
+            if (parsed != null) {
+                return parsed;
+            }
+        }
+        // Backward compatibility for legacy plain-text stored emails
+        if (trimmed.startsWith("Subject: ")) {
+            int splitIdx = trimmed.indexOf("\n\n");
             if (splitIdx > 0) {
-                String subject = stored.substring("Subject: ".length(), splitIdx).trim();
-                String body = stored.substring(splitIdx + 2).trim();
+                String subject = trimmed.substring("Subject: ".length(), splitIdx).trim();
+                String body = trimmed.substring(splitIdx + 2).trim();
                 return new DiagnosisAiOutput.CustomerReply(subject, body, List.of());
             }
         }
-        return new DiagnosisAiOutput.CustomerReply("Support Update", stored, List.of());
+        return new DiagnosisAiOutput.CustomerReply("Support Update", trimmed, List.of());
     }
 
     private String normalizeTone(String tone) {

@@ -222,7 +222,7 @@ CREATE TABLE triage_ticket (
 ### 5.2 诊断与工单管理
 - `GET /api/v1/triage/presets`：获取 3 个内置一键演示场景（Webhook 验签失败 / MySQL 慢查询引发 504 / iOS WebView 剪贴板兼容），返回中英双语标题（`title` / `titleZh`）与双语客户问题描述（`customerIssue` / `customerIssueZh`）。
 - `POST /api/v1/triage/analyze`（**`Content-Type: multipart/form-data`**，响应 **`text/event-stream`**）
-  - 入参：`customerIssue` (String, 必填, 支持中/英文), `logText` (String, 选填), `logFile` (MultipartFile, 选填, ≤5MB), `tone` (`FORMAL|APOLOGETIC|CONCISE`), `replyLanguage` (`EN|ZH`, 默认 `EN`), `presetKey` (String, 选填)
+  - 入参：`customerIssue` (String, 必填, 支持中/英文), `logText` (String, 选填), `logFile` (MultipartFile, 选填, ≤5MB), `tone` (`FORMAL|APOLOGETIC|CONCISE`), `replyLanguage` (`EN|ZH`, 默认 `EN`), `uiLocale` (`en-US|zh-CN`, 控制 SSE 步骤提示语言), `presetKey` (String, 选填)
   - **SSE 事件规范**：
     ```text
     event: step
@@ -245,8 +245,8 @@ CREATE TABLE triage_ticket (
     ```
 - `POST /api/v1/triage/tickets/{id}/regenerate-email`：入参 `{ "tone": "APOLOGETIC" | "CONCISE" | "FORMAL", "language": "EN" | "ZH" }`，支持一键切换语气与回复语言（英文 / 中文）重新生成客户回复草稿。
 - `POST /api/v1/triage/tickets/{id}/feedback`：入参 `{ "status": "ACCURATE" | "INACCURATE" }`。
-- `POST /api/v1/triage/tickets/{id}/promote-kb`（需 `ADMIN` 权限）：调用 LLM 将该工单整理为标准英文 RCA Markdown，预览或直接入库并写入 `vector_store`。
-- `GET /api/v1/triage/tickets`：分页查询历史诊断工单。
+- `POST /api/v1/triage/tickets/{id}/promote-kb`（需 `ADMIN` 权限）：支持两段式审核入库——先以 `previewOnly: true` 调用 LLM 生成标准英文 RCA Markdown 草稿供 Admin 审阅与编辑（`title`、`category`、`tags`、`contentMd`），确认后再以 `previewOnly: false` 写入 `kb_document` 与 `vector_store`。
+- `GET /api/v1/triage/tickets`：分页查询历史诊断工单，支持按 `keyword`（工单号/客户描述）与 `feedbackStatus`（`ACCURATE`/`INACCURATE`/`NONE`）筛选。
 
 ### 5.3 知识库管理（写操作需 `ADMIN` 权限）
 - `GET /api/v1/kb/documents`：分页/分类查询知识库文档列表。
@@ -298,12 +298,16 @@ public record DiagnosisAiOutput(
 2. **主工作台 (`WorkspaceView`) — 左右分栏布局**：
    - **左侧（输入区）**：
      - 顶部放置 **3 个一键填入演示场景按钮**（Webhook / 504 Timeout / iOS WebView），随当前界面语言自动展示中/英文标题与问题描述。
-     - 客户问题描述输入框（支持中/英文）+ 日志输入区（支持粘贴文本或拖拽 `.log` 文件）。
-     - 回复语气选择器（`FORMAL` / `APOLOGETIC` / `CONCISE`）+ 回复语言选择器（`English` / `中文`）+ `Start Diagnosis` 主按钮。
+     - 客户问题描述输入框（支持中/英文）+ 日志输入区（支持粘贴文本或真实拖拽/点击上传 `.log` 文件）。
+     - 回复语气选择器（`FORMAL` / `APOLOGETIC` / `CONCISE`）+ 回复语言选择器（`English` / `中文`）+ `Start Diagnosis` 主按钮（诊断中支持实时计时与一键取消）。
    - **右侧（实时诊断与双视角结果区）**：
-     - 顶部：**4 步实时进度条（SSE Stepper）**，显示脱敏数量、日志压缩率与命中知识库数量。
-     - 卡片 1 — **内部研发简报 (R&D Brief)**：展示严重等级徽章、置信度进度条、中文根因分析、可一键复制的排查命令代码块、命中知识库引用卡片，右上角提供 **`Copy for Jira (Markdown)`** 按钮。
-     - 卡片 2 — **客户回复草稿 (Customer Reply)**：展示客户邮件标题与正文，支持 **`Copy Email`**、**一键切换语气与回复语言（EN / 中文）重生成**，底部提供 `Accurate / Inaccurate` 反馈按钮与 `Promote to KB`（沉淀知识库）按钮。
+     - 顶部：**4 步实时进度条（SSE Stepper）**，随界面语言显示中/英文进度文案、实时耗时与取消操作。
+     - 卡片 1 — **内部研发简报 (R&D Brief)**：展示严重等级徽章、置信度进度条（`<60%` 黄色低置信度预警）、可展开的 **脱敏日志高亮预览**（高亮 `[REDACTED_*]` 标记）、中文根因分析、可一键复制的排查命令代码块、可点击查看原文的命中知识库引用卡片，右上角提供 **`Copy for Jira (Markdown)`** 按钮。
+     - 卡片 2 — **客户回复草稿 (Customer Reply)**：展示客户邮件标题与正文，支持 **内联微调编辑**、**`Copy Email`**、**一键切换语气与回复语言（EN / 中文）重生成**，底部提供 `Accurate / Inaccurate` 反馈按钮与带 **审阅编辑弹窗** 的 `Promote to KB`（沉淀知识库）按钮。
+3. **知识库管理 (`KbManageView`)**：
+   - 支持所有角色点击标题或「查看」按钮在只读抽屉中查阅完整 RCA Markdown 正文；`ADMIN` 角色支持新建、上传 `.md` 文件、编辑、重向量化与级联删除。
+4. **历史工单 (`HistoryView`)**：
+   - 支持按工单号/关键词与反馈状态（`ACCURATE`/`INACCURATE`/`NONE`）筛选，完整保留脱敏摘要与待补充信息清单。
 
 ---
 
